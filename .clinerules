@@ -1,0 +1,2 @@
+always activate .venv before executng command in terminal
+always use windows powershell command , do not use bash or other commands 

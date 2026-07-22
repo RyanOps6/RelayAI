@@ -1,0 +1,7 @@
+livekit-agents>=1.6.0
+livekit-plugins-groq
+livekit-plugins-openai
+livekit-plugins-silero
+redis>=5.0.0
+python-dotenv
+aiohttp
