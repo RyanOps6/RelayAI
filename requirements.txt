@@ -3,5 +3,10 @@ livekit-plugins-groq
 livekit-plugins-openai
 livekit-plugins-silero
 redis>=5.0.0
+langgraph>=0.2.0
+pydantic>=2.0.0
 python-dotenv
 aiohttp
+pywin32
+psutil
+pyautogui
