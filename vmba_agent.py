@@ -12,6 +12,8 @@ from redis_task_ledger import TaskLedger
 from graph_engine import run_orchestrator_task
 from os_telemetry_observer import OSTelemetryObserver
 import os_controller
+import uia_controller 
+import cli_controller  
 
 load_dotenv()
 
@@ -31,8 +33,13 @@ if not nvidia_key:
 async def execute_desktop_task(context: RunContext, goal: str) -> str:
     """Dispatches EXPLICIT Windows desktop commands.
 
+    CRITICAL RULE: ONLY invoke this tool if the user explicitly orders a desktop 
+    action (e.g., 'open notepad', 'close chrome', 'type hello', 'save file').
+    NEVER invoke this tool for general questions, greetings ('who are you', 'hi'), 
+    or conversational chat!
+
     Args:
-        goal: Clean desktop goal string to execute.
+        goal: Clean desktop goal command string to execute.
     """
     ledger = TaskLedger()
 
@@ -119,8 +126,9 @@ async def entrypoint(ctx: JobContext):
         "You are VMBA, a warm, polite, and fast voice copilot for Windows.\n"
         "Talk naturally like a helpful friend in short, concise sentences.\n\n"
         "STRICT GUARDRAILS FOR TOOL CALLING:\n"
-        "1. For greetings ('hello', 'hi') or casual chatter, DO NOT CALL TOOLS! Respond directly in speech.\n"
-        "2. ONLY call 'execute_desktop_task' when the user commands an explicit OS instruction."
+        "1. For greetings ('hello', 'hi'), identity questions ('who are you'), or casual chatter, "
+        "DO NOT CALL ANY TOOLS! Answer directly using speech.\n"
+        "2. ONLY call 'execute_desktop_task' when the user commands an explicit Windows OS action."
     )
 
     await session.start(
@@ -132,6 +140,7 @@ async def entrypoint(ctx: JobContext):
     )
 
     await session.say("Hello! I'm VMBA, ready for your Windows commands.", add_to_chat_ctx=False)
+
 
 if __name__ == "__main__":
     agents.cli.run_app(agents.WorkerOptions(entrypoint_fnc=entrypoint))
