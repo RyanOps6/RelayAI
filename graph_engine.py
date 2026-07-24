@@ -1,186 +1,97 @@
 import asyncio
-import traceback
-from typing import TypedDict, Dict, Any, List
-from langgraph.graph import StateGraph, END
-from planner import Planner
 from base_agent import AgentRegistry
+from planner import Planner
 from redis_task_ledger import TaskLedger
 
-class OrchestratorState(TypedDict):
-    task_id: str
-    goal: str
-    plan: Dict[str, Any]
-    current_step_index: int
-    action_history: List[Dict[str, Any]]
-    context_variables: Dict[str, Any]
-    status: str
-    error_message: str
 
-planner_instance = Planner()
-ledger_instance = TaskLedger()
-
-async def planner_node(state: OrchestratorState) -> Dict[str, Any]:
-    print(f"\n🧠 [Orchestrator] Planning task #{state['task_id']}: '{state['goal']}'")
-    await ledger_instance.create_task(state["task_id"], state["goal"])
-
-    try:
-        execution_plan = await asyncio.wait_for(
-            planner_instance.generate_plan(state["goal"]), 
-            timeout=20.0
-        )
-        plan_dict = execution_plan.model_dump()
-        
-        if not plan_dict.get("steps"):
-            raise ValueError("Planner returned an empty list of steps.")
-
-        await ledger_instance.update_progress(
-            task_id=state["task_id"],
-            step=0,
-            total_steps=execution_plan.total_steps or len(execution_plan.steps),
-            agent_id="planner",
-            description=state["goal"],
-            percent=10
-        )
-        return {"plan": plan_dict, "status": "IN_PROGRESS"}
-    except Exception as e:
-        print(f"❌ [Planner Failure Details]: {e}")
-        traceback.print_exc()
-        await ledger_instance.update_progress(
-            task_id=state["task_id"],
-            step=0,
-            total_steps=0,
-            agent_id="planner",
-            description=state["goal"],
-            percent=0,
-            status="FAILED"
-        )
-        return {"status": "FAILED", "error_message": str(e)}
+async def planner_node(state: dict) -> dict:
+    goal = state.get("goal", "")
+    planner = Planner()
+    plan = await planner.generate_plan(goal)
+    state["plan"] = plan
+    return state
 
 
-async def dispatcher_node(state: OrchestratorState) -> Dict[str, Any]:
-    if state.get("status") == "FAILED":
-        return {"status": "FAILED"}
+async def dispatcher_node(state: dict) -> dict:
+    plan = state.get("plan")
+    steps = plan.steps if plan else []
 
-    plan = state.get("plan", {})
-    step_idx = state.get("current_step_index", 0)
-    steps = plan.get("steps", [])
-    
-    if not steps or step_idx >= len(steps):
-        return {"status": "COMPLETED"}
+    for step in steps:
+        if hasattr(step, "model_dump"):
+            step_dict = step.model_dump()
+        elif hasattr(step, "dict"):
+            step_dict = step.dict()
+        elif isinstance(step, dict):
+            step_dict = step
+        else:
+            step_dict = vars(step)
 
-    current_step = steps[step_idx]
-    agent_id = current_step.get("agent_id", "os_controller")
-    description = current_step.get("description") or f"Executing step {step_idx + 1}"
-    
-    percent = int(((step_idx + 1) / len(steps)) * 90) + 10
-    print(f"⚙️ [Dispatcher] Step {step_idx + 1}/{len(steps)}: Running '{agent_id}' -> {description}")
+        agent_id = step_dict.get("agent_id", "os_controller")
+        action_name = step_dict.get("action_name", "auto")
+        parameters = step_dict.get("parameters", {})
 
-    try:
         worker = AgentRegistry.get_agent(agent_id)
-        
-        params = dict(current_step.get("parameters", {}))
-        if "action_name" in current_step and "action_name" not in params:
-            params["action_name"] = current_step["action_name"]
-            
-        validated_params = worker.pydantic_schema(**params)
-        result = await worker.execute(state, validated_params)
-        
+        if not worker:
+            raise RuntimeError(f"Worker '{agent_id}' is not registered in AgentRegistry.")
+
+        total_steps = getattr(plan, "total_steps", len(steps))
+        step_num = step_dict.get("step_number", 1)
+        print(f"⚙️ [Dispatcher] Step {step_num}/{total_steps}: Running '{agent_id}' -> Execute '{action_name}'")
+
+        action_fn = getattr(worker, action_name, None)
+
+        if callable(action_fn):
+            if asyncio.iscoroutinefunction(action_fn):
+                result = await action_fn(parameters)
+            else:
+                result = action_fn(parameters)
+        elif hasattr(worker, "execute") and callable(getattr(worker, "execute")):
+            exec_fn = getattr(worker, "execute")
+            if asyncio.iscoroutinefunction(exec_fn):
+                result = await exec_fn(state=state, action_params=parameters, action_name=action_name)
+            else:
+                result = exec_fn(state=state, action_params=parameters, action_name=action_name)
+        elif hasattr(worker, "execute_action") and callable(getattr(worker, "execute_action")):
+            result = worker.execute_action(action_name, parameters)
+        else:
+            raise RuntimeError(f"Worker '{agent_id}' has no callable method for action '{action_name}'.")
+
         if isinstance(result, dict) and result.get("status") == "FAILED":
-            err_msg = result.get("error") or result.get("message") or "Worker execution failed"
-            print(f"❌ [Dispatcher Error]: {err_msg}")
-            await ledger_instance.update_progress(
-                task_id=state["task_id"],
-                step=step_idx + 1,
-                total_steps=len(steps),
-                agent_id=agent_id,
-                description=state["goal"],
-                percent=0,
-                status="FAILED"
-            )
-            return {"status": "FAILED", "error_message": err_msg}
+            raise RuntimeError(f"Action '{action_name}' failed: {result.get('details')}")
 
-        history = list(state.get("action_history", []))
-        history.append({"step": current_step, "result": result})
-        
-        return {
-            "current_step_index": step_idx + 1,
-            "action_history": history,
-            "status": "IN_PROGRESS"
-        }
-    except Exception as e:
-        print(f"❌ [Dispatcher Exception]: {e}")
-        await ledger_instance.update_progress(
-            task_id=state["task_id"],
-            step=step_idx + 1,
-            total_steps=len(steps),
-            agent_id=agent_id,
-            description=state["goal"],
-            percent=0,
-            status="FAILED"
-        )
-        return {"status": "FAILED", "error_message": str(e)}
+    return state
 
 
-async def evaluator_node(state: OrchestratorState) -> Dict[str, Any]:
-    if state.get("status") == "FAILED":
-        return {"status": "FAILED"}
-    
-    plan = state.get("plan", {})
-    steps = plan.get("steps", [])
-    
-    # Never mark as COMPLETED if steps list is empty or execution hasn't finished all steps
-    if not steps or state["current_step_index"] < len(steps):
-        return {"status": "FAILED"}
+async def evaluator_node(state: dict) -> dict:
+    ledger = TaskLedger()
+    task_id = state.get("task_id")
+    goal = state.get("goal")
 
-    print(f"🎉 [Orchestrator] Task #{state['task_id']} COMPLETED successfully!")
-    await ledger_instance.update_progress(
-        task_id=state["task_id"],
-        step=len(steps),
-        total_steps=len(steps),
-        agent_id="evaluator",
-        description=state["goal"],
-        percent=100,
-        status="COMPLETED"
-    )
-    return {"status": "COMPLETED"}
-
-
-# Conditional Routing Functions
-def route_after_planner(state: OrchestratorState) -> str:
-    if state.get("status") == "FAILED":
-        return END
-    return "dispatcher"
-
-def route_next(state: OrchestratorState) -> str:
-    if state.get("status") in ["COMPLETED", "FAILED"]:
-        return END
-    return "dispatcher"
-
-
-builder = StateGraph(OrchestratorState)
-builder.add_node("planner", planner_node)
-builder.add_node("dispatcher", dispatcher_node)
-builder.add_node("evaluator", evaluator_node)
-
-builder.set_entry_point("planner")
-
-# Conditional edge prevents dispatcher from running on planner failures!
-builder.add_conditional_edges("planner", route_after_planner)
-builder.add_edge("dispatcher", "evaluator")
-builder.add_conditional_edges("evaluator", route_next)
-
-graph_orchestrator = builder.compile()
-
-
-async def run_orchestrator_task(task_id: str, user_goal: str):
-    initial_state: OrchestratorState = {
+    print(f"🎉 [Orchestrator] Task #{task_id} COMPLETED successfully!")
+    await ledger.publish_voice_event({
         "task_id": task_id,
-        "goal": user_goal,
-        "plan": {},
-        "current_step_index": 0,
-        "action_history": [],
-        "context_variables": {},
-        "status": "PENDING",
-        "error_message": ""
-    }
-    await graph_orchestrator.ainvoke(initial_state)
+        "status": "COMPLETED",
+        "current_agent": "evaluator",
+        "step_description": goal
+    })
+    return state
+
+
+async def run_orchestrator_task(task_id: str, goal: str):
+    ledger = TaskLedger()
+    print(f"\n🧠 [Orchestrator] Planning task #{task_id}: '{goal}'")
+
+    state = {"task_id": task_id, "goal": goal}
+
+    try:
+        state = await planner_node(state)
+        state = await dispatcher_node(state)
+        state = await evaluator_node(state)
+    except Exception as err:
+        print(f"❌ [Dispatcher Exception]: {err}")
+        await ledger.publish_voice_event({
+            "task_id": task_id,
+            "status": "FAILED",
+            "current_agent": "orchestrator",
+            "step_description": goal
+        })

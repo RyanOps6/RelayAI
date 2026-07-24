@@ -1,25 +1,36 @@
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Type, Literal
+from typing import Dict, Any, Type, Literal, Optional
 from pydantic import BaseModel
+
 
 class BaseAgent(ABC):
     agent_id: str
     description: str
-    pydantic_schema: Type[BaseModel]
+    pydantic_schema: Optional[Type[BaseModel]] = None
     risk_level: Literal["LOW", "MEDIUM", "HIGH_HITL"] = "LOW"
 
     @abstractmethod
-    async def execute(self, state: Dict[str, Any], action_params: BaseModel) -> Dict[str, Any]:
+    async def execute(self, state: Dict[str, Any] = None, action_params: Any = None, **kwargs) -> Dict[str, Any]:
         """Executes the specific worker task and returns result data."""
         pass
+
 
 class AgentRegistry:
     _registry: Dict[str, BaseAgent] = {}
 
     @classmethod
     def register(cls, agent: BaseAgent):
-        cls._registry[agent.agent_id] = agent
-        print(f"🔌 [Agent Registry] Successfully registered worker: '{agent.agent_id}'")
+        if hasattr(agent, "agent_id") and agent.agent_id:
+            cls._registry[agent.agent_id] = agent
+            print(f"🔌 [Agent Registry] Successfully registered worker: '{agent.agent_id}'")
+
+    @classmethod
+    def register_worker(cls, agent: BaseAgent):
+        cls.register(agent)
+
+    @classmethod
+    def register_agent(cls, agent: BaseAgent):
+        cls.register(agent)
 
     @classmethod
     def get_agent(cls, agent_id: str) -> BaseAgent:
@@ -29,11 +40,8 @@ class AgentRegistry:
 
     @classmethod
     def list_agents_info(cls) -> str:
-        """Returns description and parameter schemas of all registered tools for the Planner LLM."""
         info = []
         for aid, agent in cls._registry.items():
-            schema_json = agent.pydantic_schema.model_json_schema()
-            props = schema_json.get("properties", {})
-            param_desc = ", ".join([f"'{k}': {v.get('description', '')}" for k, v in props.items()])
-            info.append(f"- Agent ID: '{aid}': {agent.description}\n  Allowed Parameters: {{{param_desc}}}")
+            desc = getattr(agent, "description", "No description provided.")
+            info.append(f"- Agent ID: '{aid}' | Description: {desc}")
         return "\n".join(info)

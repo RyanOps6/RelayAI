@@ -2,6 +2,7 @@ import os
 import sys
 import random
 import json
+import hashlib
 import asyncio
 from dotenv import load_dotenv
 from livekit import agents
@@ -25,38 +26,42 @@ if not nvidia_key:
     print("❌ ERROR: NVIDIA_API_KEY (or NVIDIA_API_KEY_P) is missing in .env!")
     sys.exit(1)
 
-# --- Tool 1: Desktop Action Dispatcher ---
+
 @function_tool
 async def execute_desktop_task(context: RunContext, goal: str) -> str:
-    """Dispatches EXPLICIT Windows desktop commands (e.g. open/close apps, type text into apps, hotkeys).
-
-    CRITICAL: DO NOT call this tool for greetings ('hello', 'hi'), casual remarks ('what', 'huh'), or questions ('who are you', 'what can you do').
-    ONLY call this when the user explicitly commands a desktop action on their PC. Execute EXACTLY ONCE per turn.
+    """Dispatches EXPLICIT Windows desktop commands.
 
     Args:
         goal: Clean desktop goal string to execute.
     """
+    ledger = TaskLedger()
+
+    goal_hash = hashlib.md5(goal.lower().strip().encode()).hexdigest()
+    dedup_key = f"task:dedup:{goal_hash}"
+
+    is_duplicate = await ledger.redis.get(dedup_key)
+    if is_duplicate:
+        print(f"🛡️ [Redis Idempotency] Dropped duplicate voice tool trigger for: '{goal}'")
+        return f"Task for '{goal}' is already executing."
+
+    await ledger.redis.set(dedup_key, "1", ex=3)
+
     task_id = str(random.randint(1000, 9999))
     print(f"\n🚀 [VMBA Tool Triggered] Dispatching Task #{task_id}: '{goal}'")
-    
+
     asyncio.create_task(run_orchestrator_task(task_id, goal))
-    return f"Task #{task_id} queued for '{goal}'. Tell the user politely in ONE short sentence that you are on it."
+    return f"Task #{task_id} queued for '{goal}'."
 
 
-# --- Tool 2: Instant OS Telemetry Inspector ---
 @function_tool
 async def check_desktop_status(context: RunContext, query: str) -> str:
-    """Inspects live Windows OS desktop telemetry and open applications.
-
-    Args:
-        query: Application or status query.
-    """
+    """Inspects live Windows OS desktop telemetry."""
     ledger = TaskLedger()
     telemetry_raw = await ledger.redis.get("os:telemetry")
-    
+
     open_apps_str = "None"
     active_win = "Unknown"
-    
+
     if telemetry_raw:
         telemetry = json.loads(telemetry_raw)
         windows = telemetry.get("open_windows", [])
@@ -76,18 +81,13 @@ async def entrypoint(ctx: JobContext):
     observer = OSTelemetryObserver()
     asyncio.create_task(observer.start_monitoring())
 
-    # 1. Fast Whisper STT via Groq
     stt_provider = groq.STT(model="whisper-large-v3-turbo", api_key=groq_key)
-    
-    # 2. Voice Gateway LLM: Llama 3.1 8B on NVIDIA NIM
     llm_provider = openai.LLM(
         model="meta/llama-3.1-8b-instruct",
         base_url="https://integrate.api.nvidia.com/v1",
         api_key=nvidia_key,
         temperature=0.1,
     )
-    
-    # 3. Cartesia TTS & Silero VAD
     tts_provider = inference.TTS("cartesia/sonic-3")
     vad_provider = silero.VAD.load()
 
@@ -98,7 +98,6 @@ async def entrypoint(ctx: JobContext):
         vad=vad_provider,
     )
 
-    # Event-Driven Task Feedback
     async def handle_voice_event(event_data: dict):
         status = event_data.get("status", "")
         agent_id = event_data.get("current_agent", "")
@@ -112,7 +111,7 @@ async def entrypoint(ctx: JobContext):
                 print(f"❌ [Voice Alert] Task failed: '{desc}'")
                 await session.say("Sorry, I ran into an issue with that desktop action.", add_to_chat_ctx=False)
         except Exception:
-            pass # Handles session closure cleanly
+            pass
 
     asyncio.create_task(ledger.listen_for_events(handle_voice_event))
 
@@ -120,10 +119,8 @@ async def entrypoint(ctx: JobContext):
         "You are VMBA, a warm, polite, and fast voice copilot for Windows.\n"
         "Talk naturally like a helpful friend in short, concise sentences.\n\n"
         "STRICT GUARDRAILS FOR TOOL CALLING:\n"
-        "1. For greetings ('hello', 'hi'), general questions ('who are you', 'what can you do'), or filler words ('what', 'okay'), DO NOT CALL ANY TOOLS! Respond directly in conversational speech.\n"
-        "2. ONLY call 'execute_desktop_task' when the user gives a clear, explicit computer instruction (e.g., 'open notepad', 'close chrome', 'type hello in notepad').\n"
-        "3. Only call 'check_desktop_status' if explicitly asked what windows or apps are currently open on the desktop.\n"
-        "4. CRITICAL: Call 'execute_desktop_task' EXACTLY ONCE per user statement. NEVER dispatch multiple tool calls for the same action."
+        "1. For greetings ('hello', 'hi') or casual chatter, DO NOT CALL TOOLS! Respond directly in speech.\n"
+        "2. ONLY call 'execute_desktop_task' when the user commands an explicit OS instruction."
     )
 
     await session.start(
