@@ -1,3 +1,4 @@
+import os
 import subprocess
 from typing import Dict, Any
 from base_agent import BaseAgent, AgentRegistry
@@ -21,16 +22,18 @@ class CLIController(BaseAgent):
             AgentRegistry._registry[self.agent_id] = self
 
     def _run_powershell(self, command: str) -> dict:
-        """Executes a PowerShell command directly and captures stdout/stderr."""
+        """Executes a PowerShell command directly with dynamic path expansion."""
+        # Prepend desktop path variable to PowerShell execution context
+        prepended_cmd = f"$Desktop = [Environment]::GetFolderPath('Desktop'); {command}"
         try:
             result = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", command],
+                ["powershell", "-NoProfile", "-Command", prepended_cmd],
                 capture_output=True,
                 text=True,
                 timeout=10
             )
             if result.returncode == 0:
-                print(f"⚡ [CLI Controller] PowerShell Executed: '{command}'")
+                print(f"⚡ [CLI Controller] PowerShell Executed successfully.")
                 return {"status": "SUCCESS", "output": result.stdout.strip()}
             else:
                 print(f"⚠️ [CLI Controller] PowerShell Error: {result.stderr.strip()}")
@@ -39,7 +42,6 @@ class CLIController(BaseAgent):
             return {"status": "FAILED", "error": str(e)}
 
     async def execute(self, state: Dict[str, Any] = None, action_params: Any = None, **kwargs) -> Dict[str, Any]:
-        """Async entrypoint required by BaseAgent protocol."""
         parameters = {}
         if isinstance(action_params, dict):
             parameters = action_params

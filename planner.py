@@ -50,11 +50,12 @@ class Planner:
                                         },
                                         "action_name": {
                                             "type": "string",
-                                            "description": "Specific action name (e.g. launch_app, focus_window, close_app, click_button, handle_save_prompt, run_cmd)."
+                                            "description": "Specific action name (e.g. launch_app, focus_window, close_app, press_key, click_button, handle_save_prompt, set_text, run_cmd)."
                                         },
                                         "target": {"type": "string", "description": "Target window/app name."},
-                                        "text": {"type": "string", "description": "Text payload if applicable."},
-                                        "button_name": {"type": "string", "description": "Button title for UIA clicks (e.g. 'Don't save')."},
+                                        "text": {"type": "string", "description": "Text payload or filename if applicable."},
+                                        "button_name": {"type": "string", "description": "Button title for UIA clicks (e.g. 'Save', 'Don't save', 'Cancel')."},
+                                        "key": {"type": "string", "description": "Key string for keypresses (e.g. 'enter', 'escape', 'tab')."},
                                         "mode": {"type": "string", "description": "Save prompt mode ('dont_save', 'save', 'cancel')."},
                                         "command": {"type": "string", "description": "PowerShell command string."}
                                     },
@@ -79,16 +80,15 @@ class Planner:
                             "content": (
                                 "You are a Windows Multi-Agent Router. Decompose the request into sequential steps assigned to the best agent:\n\n"
                                 "WORKER ROUTING RULES:\n"
-                                "1. Window/App Lifecycle (launch, focus, close, minimize) -> agent_id: 'os_controller'\n"
-                                "2. UI Button Clicks, Text Input, Save/Don't Save Dialogs -> agent_id: 'uia_controller'\n"
-                                "3. File CRUD, Process Killing, Background System Tasks -> agent_id: 'cli_controller'\n\n"
-                                "EXAMPLES:\n"
-                                "- 'Close notepad and click don't save':\n"
-                                "  Step 1: os_controller -> action_name: 'close_app', target: 'notepad'\n"
-                                "  Step 2: uia_controller -> action_name: 'handle_save_prompt', mode: 'dont_save'\n"
-                                "- 'Open notepad and set text to hello world':\n"
-                                "  Step 1: os_controller -> action_name: 'launch_app', target: 'notepad'\n"
-                                "  Step 2: uia_controller -> action_name: 'set_text', target: 'notepad', text: 'hello world'"
+                                "1. Window/App Lifecycle (launch, focus, close, minimize) & Raw Keypresses (enter, escape) -> agent_id: 'os_controller'\n"
+                                "2. UI Button Clicks, Setting Text, Save As Pop-ups, Dialogs -> agent_id: 'uia_controller'\n"
+                                "3. Background File Operations, Killing Processes, PowerShell -> agent_id: 'cli_controller'\n\n"
+                                "MAPPING EXAMPLES:\n"
+                                "- 'click enter' or 'press enter' -> os_controller, action_name: 'press_key', key: 'enter'\n"
+                                "- 'click cancel' or 'cancel pop up' -> uia_controller, action_name: 'click_button', button_name: 'Cancel'\n"
+                                "- 'click save' or 'click save button' -> uia_controller, action_name: 'click_button', button_name: 'Save'\n"
+                                "- 'write hello.txt in file name' -> uia_controller, action_name: 'set_text', text: 'hello.txt'\n"
+                                "- 'close notepad' -> os_controller, action_name: 'close_app', target: 'notepad'"
                             )
                         },
                         {"role": "user", "content": user_goal}
@@ -118,7 +118,8 @@ class Planner:
                     "parameters": {
                         "target": act.get("target", "notepad"),
                         "text": act.get("text", ""),
-                        "button_name": act.get("button_name", ""),
+                        "button_name": act.get("button_name", "Save"),
+                        "key": act.get("key", "enter"),
                         "mode": act.get("mode", "dont_save"),
                         "command": act.get("command", "")
                     }

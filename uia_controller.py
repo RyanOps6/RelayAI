@@ -26,90 +26,89 @@ class UIAController(BaseAgent):
             AgentRegistry._registry[self.agent_id] = self
 
     def _get_uia_desktop(self):
-        """Returns Pywinauto UIA Desktop instance."""
         return Desktop(backend="uia")
 
     def invoke_button(self, window_title: str, button_name: str) -> bool:
-        """Finds and programmatically invokes a UIA button (case-insensitive)."""
+        """Finds and programmatically invokes a UIA button.
+        Scans Desktop-level modal dialogs FIRST before checking parent windows.
+        """
         try:
             desktop = self._get_uia_desktop()
-            # (?i) makes regex case-insensitive
-            window = desktop.window(title_re=f"(?i).*{window_title}.*", visible_only=True)
-            
-            if window.exists(timeout=2):
-                button = window.child_window(title_re=f"(?i).*{button_name}.*", control_type="Button")
-                if button.exists(timeout=1):
-                    button.invoke()
-                    print(f"⚡ [UIA Controller] Invoked Button '{button_name}' in '{window_title}'")
-                    return True
+            clean_btn = button_name.strip().lower()
+
+            # 1. Desktop-Level Scan for Active Modal Dialogs (Save As, Prompts, Pop-ups)
+            for win in desktop.windows(visible_only=True):
+                win_title = win.window_text().strip().lower()
+                # Prioritize active modal dialogs and matching windows
+                if any(term in win_title for term in ["save as", "save", "confirm", "untitled", window_title.lower()]):
+                    buttons = win.descendants(control_type="Button")
+                    for btn in buttons:
+                        btn_text = btn.window_text().strip().lower()
+                        # Exact match or specific substring to avoid ambiguity traps
+                        if btn_text == clean_btn or (clean_btn in btn_text and len(clean_btn) > 3):
+                            btn.invoke()
+                            print(f"⚡ [UIA Controller] Invoked Button '{btn.window_text()}' in Modal Dialog '{win.window_text()}'")
+                            return True
+
+            # 2. Global Desktop Fallback across all visible buttons
+            for win in desktop.windows(visible_only=True):
+                for btn in win.descendants(control_type="Button"):
+                    if btn.window_text().strip().lower() == clean_btn:
+                        btn.invoke()
+                        print(f"⚡ [UIA Controller] Invoked Button '{btn.window_text()}' in '{win.window_text()}'")
+                        return True
+
         except Exception as e:
             print(f"⚠️ [UIA Controller] Button invocation failed: {e}")
         return False
 
     def set_value(self, window_title: str, text_value: str) -> bool:
-        """Sets text inside an Edit/Document control using case-insensitive UIA matching."""
+        """Sets text in Edit/Document fields.
+        Prioritizes active Desktop 'Save As' pop-ups and child dialogs.
+        """
         try:
             desktop = self._get_uia_desktop()
-            # (?i) makes regex case-insensitive
-            window = desktop.window(title_re=f"(?i).*{window_title}.*", visible_only=True)
 
-            if window.exists(timeout=2):
-                window.set_focus()
-                time.sleep(0.2)
-                
-                # Search for Edit or Document controls
-                edit_ctrl = window.child_window(control_type="Edit")
-                if not edit_ctrl.exists(timeout=0.5):
-                    edit_ctrl = window.child_window(control_type="Document")
+            # 1. Check for active 'Save As' or modal dialogs on the Desktop root
+            for win in desktop.windows(visible_only=True):
+                win_title = win.window_text().strip().lower()
+                if "save as" in win_title or "save" in win_title or window_title.lower() in win_title:
+                    win.set_focus()
+                    time.sleep(0.2)
 
-                if edit_ctrl.exists(timeout=1):
-                    try:
-                        if hasattr(edit_ctrl, "set_edit_text"):
-                            edit_ctrl.set_edit_text(text_value)
-                            print(f"⌨️ [UIA Controller] Set text via UIA in '{window_title}'")
+                    # Check for edit boxes using descendants to avoid ambiguity exceptions
+                    edit_boxes = win.descendants(control_type="Edit")
+                    if edit_boxes:
+                        target_box = edit_boxes[0]  # File Name box is almost always the 1st primary edit field
+                        try:
+                            target_box.set_edit_text(text_value)
+                            print(f"⌨️ [UIA Controller] Set text via UIA in '{win.window_text()}'")
                             return True
-                    except Exception:
-                        pass
+                        except Exception:
+                            pass
 
-                    # Fallback clipboard paste
+                    # Clipboard paste fallback into the focused dialog control
                     pyperclip.copy(text_value)
+                    pyautogui.hotkey("ctrl", "a")
                     pyautogui.hotkey("ctrl", "v")
-                    print(f"⌨️ [UIA Controller] Typed text via clipboard into '{window_title}'")
+                    print(f"⌨️ [UIA Controller] Typed '{text_value}' via clipboard into active dialog '{win.window_text()}'")
                     return True
-            else:
-                print(f"⚠️ [UIA Controller] Could not find window matching '(?i).*{window_title}.*'")
+
         except Exception as e:
-            print(f"⚠️ [UIA Controller] Direct text setting failed: {e}")
+            print(f"⚠️ [UIA Controller] Text setting failed: {e}")
         return False
 
     def handle_save_dialog(self, action: str = "dont_save") -> bool:
-        """Handles Windows 'Save Changes?' pop-up dialogs deterministically."""
-        try:
-            desktop = self._get_uia_desktop()
-            target_buttons = {
-                "dont_save": ["Don't save", "Don't Save", "No"],
-                "save": ["Save", "Yes"],
-                "cancel": ["Cancel"]
-            }
-
-            match_names = target_buttons.get(action.lower(), ["Don't save"])
-
-            for btn_name in match_names:
-                for win in desktop.windows(visible_only=True):
-                    try:
-                        btn = win.child_window(title_re=f"(?i).*{btn_name}.*", control_type="Button")
-                        if btn.exists(timeout=0.5):
-                            btn.invoke()
-                            print(f"🛡️ [UIA Controller] Handled Save Dialog via button '{btn_name}'")
-                            return True
-                    except Exception:
-                        continue
-        except Exception as e:
-            print(f"⚠️ [UIA Controller] Dialog handling failed: {e}")
-        return False
+        """Handles 'Save Changes?' confirmation prompts deterministically."""
+        target_map = {
+            "dont_save": "don't save",
+            "save": "save",
+            "cancel": "cancel"
+        }
+        desired_btn = target_map.get(action.lower(), "don't save")
+        return self.invoke_button("notepad", desired_btn)
 
     async def execute(self, state: Dict[str, Any] = None, action_params: Any = None, **kwargs) -> Dict[str, Any]:
-        """Async entrypoint required by BaseAgent protocol."""
         parameters = {}
         if isinstance(action_params, dict):
             parameters = action_params
@@ -123,7 +122,7 @@ class UIAController(BaseAgent):
 
     def execute_action(self, action_name: str, parameters: dict) -> dict:
         target = parameters.get("target", "notepad")
-        button_name = parameters.get("button_name", "")
+        button_name = parameters.get("button_name", "Save")
         text = parameters.get("text", "")
 
         if action_name == "click_button":

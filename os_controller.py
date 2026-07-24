@@ -14,13 +14,12 @@ pyautogui.FAILSAFE = False
 
 class OSController(BaseAgent):
     agent_id = "os_controller"
-    description = "Win32 Window Manager: Controls application launches, window focus, minimization, and clean WM_CLOSE shutdowns."
+    description = "Win32 Window Manager: Controls application launches, window focus, key presses, minimization, and clean shutdowns."
     pydantic_schema = None
     risk_level = "LOW"
 
     def __init__(self):
         super().__init__()
-        # Registration with AgentRegistry
         if hasattr(AgentRegistry, "register"):
             AgentRegistry.register(self)
         elif hasattr(AgentRegistry, "register_worker"):
@@ -125,7 +124,6 @@ class OSController(BaseAgent):
         return clean_app
 
     async def execute(self, state: Dict[str, Any] = None, action_params: Any = None, **kwargs) -> Dict[str, Any]:
-        """Async entrypoint required by BaseAgent protocol."""
         parameters = {}
         if isinstance(action_params, dict):
             parameters = action_params
@@ -139,6 +137,7 @@ class OSController(BaseAgent):
 
     def execute_action(self, action_name: str, parameters: dict) -> dict:
         target = parameters.get("target", "notepad")
+        key = parameters.get("key", "enter").lower().strip()
 
         if action_name == "launch_app":
             hwnd = self._find_window_by_name(target)
@@ -156,6 +155,11 @@ class OSController(BaseAgent):
         if action_name == "close_app":
             success = self._close_app_safely(target)
             return {"status": "SUCCESS" if success else "FAILED", "details": f"Closed '{target}' via WM_CLOSE."}
+
+        if action_name == "press_key":
+            pyautogui.press(key)
+            print(f"⌨️ [Win32 Manager] Sent keypress '{key}' to active window.")
+            return {"status": "SUCCESS", "details": f"Pressed key '{key}'."}
 
         if action_name == "minimize_window":
             hwnd = self._find_window_by_name(target)
@@ -177,6 +181,10 @@ class OSController(BaseAgent):
     def focus_window(self, *args, **kwargs):
         params = args[0] if args and isinstance(args[0], dict) else kwargs
         return self.execute_action("focus_window", params)
+
+    def press_key(self, *args, **kwargs):
+        params = args[0] if args and isinstance(args[0], dict) else kwargs
+        return self.execute_action("press_key", params)
 
     def minimize_window(self, *args, **kwargs):
         params = args[0] if args and isinstance(args[0], dict) else kwargs

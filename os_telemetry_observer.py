@@ -1,74 +1,62 @@
-import json
 import time
+import json
 import asyncio
+import redis
 import win32gui
-import win32process
-import psutil
-from redis_task_ledger import TaskLedger
+from pywinauto import Desktop
+
 
 class OSTelemetryObserver:
-    def __init__(self):
-        self.ledger = TaskLedger()
-
-    def get_open_windows(self):
-        """Enumerates all currently open, visible desktop windows."""
-        open_windows = []
-        
-        def enum_windows_callback(hwnd, extra):
-            if win32gui.IsWindowVisible(hwnd) and win32gui.GetWindowText(hwnd):
-                title = win32gui.GetWindowText(hwnd)
-                _, pid = win32process.GetWindowThreadProcessId(hwnd)
-                try:
-                    proc = psutil.Process(pid)
-                    proc_name = proc.name()
-                except Exception:
-                    proc_name = "unknown"
-                
-                # Exclude internal Windows system surfaces
-                if title not in ["Program Manager", "Settings", ""]:
-                    open_windows.append({
-                        "hwnd": hwnd,
-                        "title": title,
-                        "process": proc_name
-                    })
-        
-        win32gui.EnumWindows(enum_windows_callback, None)
-        return open_windows
-
-    def get_active_window(self):
-        """Gets the focused foreground window."""
-        hwnd = win32gui.GetForegroundWindow()
-        if not hwnd:
-            return {}
-        title = win32gui.GetWindowText(hwnd)
-        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    def __init__(self, redis_host="localhost", redis_port=6379):
         try:
-            proc = psutil.Process(pid)
-            proc_name = proc.name()
-        except Exception:
-            proc_name = "unknown"
-        return {"hwnd": hwnd, "title": title, "process": proc_name}
+            self.r = redis.Redis(host=redis_host, port=redis_port, db=0, decode_responses=True)
+            self.r.ping()
+            print("👁️ [OS Telemetry] Connected to Redis successfully.")
+        except Exception as e:
+            print(f"⚠️ [OS Telemetry] Redis Connection Warning: {e}")
+            self.r = None
 
-    async def update_telemetry(self):
-        """Pushes the current OS state snapshot to Redis."""
-        active = self.get_active_window()
-        all_windows = self.get_open_windows()
-        
-        telemetry_data = {
-            "active_window": active,
-            "open_windows": all_windows,
+    def get_desktop_state(self) -> dict:
+        """Performs a fast UIA Desktop scan to capture active windows AND modal pop-up dialogs."""
+        # 1. Get active foreground window via Win32 for instant handle resolution
+        fg_hwnd = win32gui.GetForegroundWindow()
+        active_title = win32gui.GetWindowText(fg_hwnd) if fg_hwnd else ""
+
+        # 2. Perform UIA Desktop Scan for all top-level visible windows & dialogs
+        open_windows = []
+        try:
+            uia_desktop = Desktop(backend="uia")
+            for win in uia_desktop.windows(visible_only=True):
+                try:
+                    title = win.window_text().strip()
+                    # Filter out empty or invisible systemic handles
+                    if title and title not in open_windows:
+                        open_windows.append(title)
+                except Exception:
+                    continue
+        except Exception as e:
+            print(f"⚠️ [OS Telemetry] UIA scan exception: {e}")
+
+        return {
+            "active_window": active_title,
+            "open_windows": open_windows,
             "timestamp": time.time()
         }
-        
-        # Store live state snapshot in Redis memory
-        await self.ledger.redis.set("os:telemetry", json.dumps(telemetry_data))
 
     async def start_monitoring(self):
-        """Continuous lightweight monitoring loop."""
-        print("👁️ [OS Telemetry] Observer active. Streaming desktop state to Redis...")
+        """Asynchronous background loop that streams UIA telemetry to Redis every 1 second."""
+        print("👁️ [OS Telemetry] Observer active (UIA-Enabled). Streaming desktop state to Redis...")
         while True:
             try:
-                await self.update_telemetry()
+                state = self.get_desktop_state()
+                if self.r:
+                    self.r.set("os_telemetry_state", json.dumps(state))
             except Exception as e:
-                print(f"⚠️ [OS Telemetry Error]: {e}")
-            await asyncio.sleep(0.5)  # 500ms refresh loop
+                print(f"⚠️ [OS Telemetry] Loop exception: {e}")
+            
+            await asyncio.sleep(1.0)
+
+
+if __name__ == "__main__":
+    observer = OSTelemetryObserver()
+    asyncio.run(observer.start_monitoring())
