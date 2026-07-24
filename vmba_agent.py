@@ -28,16 +28,19 @@ if not nvidia_key:
 # --- Tool 1: Desktop Action Dispatcher ---
 @function_tool
 async def execute_desktop_task(context: RunContext, goal: str) -> str:
-    """Dispatches any computer desktop action (open/close apps, type text, hotkeys) to the orchestrator.
+    """Dispatches EXPLICIT Windows desktop commands (e.g. open/close apps, type text into apps, hotkeys).
+
+    CRITICAL: DO NOT call this tool for greetings ('hello', 'hi'), casual remarks ('what', 'huh'), or questions ('who are you', 'what can you do').
+    ONLY call this when the user explicitly commands a desktop action on their PC. Execute EXACTLY ONCE per turn.
 
     Args:
-        goal: Clean goal string to execute on the desktop.
+        goal: Clean desktop goal string to execute.
     """
     task_id = str(random.randint(1000, 9999))
     print(f"\n🚀 [VMBA Tool Triggered] Dispatching Task #{task_id}: '{goal}'")
     
     asyncio.create_task(run_orchestrator_task(task_id, goal))
-    return f"Task #{task_id} queued for '{goal}'. Tell the user politely in 1 short sentence."
+    return f"Task #{task_id} queued for '{goal}'. Tell the user politely in ONE short sentence that you are on it."
 
 
 # --- Tool 2: Instant OS Telemetry Inspector ---
@@ -76,7 +79,7 @@ async def entrypoint(ctx: JobContext):
     # 1. Fast Whisper STT via Groq
     stt_provider = groq.STT(model="whisper-large-v3-turbo", api_key=groq_key)
     
-    # 2. Voice Gateway LLM: Llama 3.1 8B on NVIDIA NIM (High-Speed Streaming)
+    # 2. Voice Gateway LLM: Llama 3.1 8B on NVIDIA NIM
     llm_provider = openai.LLM(
         model="meta/llama-3.1-8b-instruct",
         base_url="https://integrate.api.nvidia.com/v1",
@@ -101,22 +104,26 @@ async def entrypoint(ctx: JobContext):
         agent_id = event_data.get("current_agent", "")
         desc = event_data.get("step_description", "")
 
-        if status == "COMPLETED" and agent_id == "evaluator":
-            print(f"📢 [Voice Alert] Task completed: '{desc}'")
-            await session.say(f"Done! '{desc}' is finished.", add_to_chat_ctx=False)
-        elif status == "FAILED":
-            print(f"❌ [Voice Alert] Task failed: '{desc}'")
-            await session.say("Sorry, I ran into an issue with that task.", add_to_chat_ctx=False)
+        try:
+            if status == "COMPLETED" and agent_id == "evaluator":
+                print(f"📢 [Voice Alert] Task completed: '{desc}'")
+                await session.say(f"Done! '{desc}' is finished.", add_to_chat_ctx=False)
+            elif status == "FAILED":
+                print(f"❌ [Voice Alert] Task failed: '{desc}'")
+                await session.say("Sorry, I ran into an issue with that desktop action.", add_to_chat_ctx=False)
+        except Exception:
+            pass # Handles session closure cleanly
 
     asyncio.create_task(ledger.listen_for_events(handle_voice_event))
 
     system_instructions = (
         "You are VMBA, a warm, polite, and fast voice copilot for Windows.\n"
-        "Talk naturally like a helpful friend (1 short sentence max per response).\n\n"
-        "STRICT TOOL RULES:\n"
-        "1. Whenever the user requests a desktop action (open/close apps, type text, hotkeys, etc.), call 'execute_desktop_task' ONCE with their goal string.\n"
-        "2. Do not invent custom formatting or extra tool calls.\n"
-        "3. Only call 'check_desktop_status' if explicitly asked about open windows or status."
+        "Talk naturally like a helpful friend in short, concise sentences.\n\n"
+        "STRICT GUARDRAILS FOR TOOL CALLING:\n"
+        "1. For greetings ('hello', 'hi'), general questions ('who are you', 'what can you do'), or filler words ('what', 'okay'), DO NOT CALL ANY TOOLS! Respond directly in conversational speech.\n"
+        "2. ONLY call 'execute_desktop_task' when the user gives a clear, explicit computer instruction (e.g., 'open notepad', 'close chrome', 'type hello in notepad').\n"
+        "3. Only call 'check_desktop_status' if explicitly asked what windows or apps are currently open on the desktop.\n"
+        "4. CRITICAL: Call 'execute_desktop_task' EXACTLY ONCE per user statement. NEVER dispatch multiple tool calls for the same action."
     )
 
     await session.start(
