@@ -1,14 +1,14 @@
-# 🎙️ VMBA - Voice-Managed Windows Automation Copilot
+# 🎙️ RelayAI - Voice-Managed Windows Automation Copilot
 
-VMBA (Voice-Managed Building Agent / Sofia Copilot) is an asynchronous, voice-first AI system designed for real-time Windows desktop control and multi-worker automation. 
+RelayAI is an asynchronous, voice-first AI system designed for real-time Windows desktop control and multi-worker automation. 
 
-By integrating **LiveKit Voice Gateway**, **NVIDIA Llama 3.1**, **Windows UI Automation (UIA)**, **Win32 APIs**, and **Redis Task Streaming**, VMBA translates natural conversational voice commands into precise OS lifecycle actions, programmatic UI clicks, and PowerShell operations.
+By integrating **LiveKit Voice Gateway**, **NVIDIA Llama 3.1**, **Windows UI Automation (UIA)**, **Win32 APIs**, and **Redis Task Streaming**, RelayAI translates natural conversational voice commands into precise OS lifecycle actions, programmatic UI clicks, and PowerShell operations.
 
 ---
 
 ## 🏗️ System Architecture
 
-VMBA follows a decoupled, agentic architecture separating voice gateway management from task planning and background worker dispatching:
+RelayAI follows a decoupled, agentic architecture separating voice gateway management from task planning and background worker dispatching:
 
 
 ```
@@ -20,7 +20,8 @@ VMBA follows a decoupled, agentic architecture separating voice gateway manageme
                           │
                           ▼
             ┌──────────────────────────┐
-            │   vmba_agent.py Gateway  │  <── (Non-blocking LiveKit Session)
+            │ RelayAI Voice Gateway    │  <── (Non-blocking LiveKit Session)
+            │      (vmba_agent.py)     │
             └─────────────┬────────────┘
                           │
                           ▼
@@ -91,7 +92,7 @@ VMBA follows a decoupled, agentic architecture separating voice gateway manageme
 ├── uia_controller.py         # Pywinauto UI Automation worker agent
 ├── planner.py                # NVIDIA Llama 3.1-powered action planner
 ├── graph_engine.py           # Task Orchestrator (planner_node, dispatcher_node, evaluator_node)
-├── vmba_agent.py             # Primary LiveKit Voice Gateway entry point
+├── vmba_agent.py             # Primary RelayAI LiveKit Voice Gateway entry point
 ├── os_telemetry_observer.py  # Background UIA telemetry scanner streaming to Redis
 ├── redis_task_ledger.py      # Async Redis task ledger for pub/sub voice events
 ├── schemas.py                # Pydantic schemas for Step and ExecutionPlan
@@ -111,27 +112,14 @@ VMBA follows a decoupled, agentic architecture separating voice gateway manageme
   * **NVIDIA API Key** (for Llama 3.1 LLM)
   * **LiveKit Server Cloud/Self-hosted credentials**
 
-### Python Packages (`requirements.txt`)
-* `livekit-agents`
-* `livekit-plugins-groq`
-* `livekit-plugins-openai`
-* `livekit-plugins-silero`
-* `redis`
-* `pydantic`
-* `python-dotenv`
-* `pywin32`
-* `pywinauto`
-* `pyautogui`
-* `psutil`
-
 ---
 
 ## 🚀 Setup & Installation
 
 1. **Clone the repository:**
    ```powershell
-   git clone [https://github.com/your-username/VMBA.git](https://github.com/your-username/VMBA.git)
-   cd VMBA
+   git clone https://github.com/RyanOps6/RelayAI.git
+   cd RelayAI
 
 ```
 
@@ -171,7 +159,7 @@ Ensure your local Redis server is active on `localhost:6379`.
 
 ## 🎯 Running the System
 
-Start the LiveKit Voice Gateway worker:
+Start the RelayAI Voice Gateway worker:
 
 ```powershell
 python vmba_agent.py dev
@@ -181,7 +169,7 @@ python vmba_agent.py dev
 Once connected to your LiveKit room:
 
 * Speak conversational prompts or command explicit Windows actions (e.g., *"Open Notepad"*, *"Type Hello World in file name"*, *"Close Notepad"*).
-* VMBA will acknowledge the task, execute background steps across the OS/UIA workers, and announce task completion when done.
+* RelayAI will acknowledge the task, execute background steps across the OS/UIA workers, and announce task completion when done.
 
 ```
 
