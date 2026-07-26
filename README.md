@@ -45,7 +45,7 @@ RelayAI follows a decoupled, agentic architecture separating voice gateway manag
 
 ```
 
-```
+
 
 ## ✨ Core Features
 
@@ -77,7 +77,7 @@ RelayAI follows a decoupled, agentic architecture separating voice gateway manag
   * Stream live active desktop states (foreground title & open windows) into Redis every second.
   * Publish task status completions and failures over Redis Pub/Sub back to the voice agent.
 
----
+
 
 ## 📁 Repository Structure
 
