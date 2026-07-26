@@ -169,6 +169,7 @@ Once connected to your LiveKit room:
 * Speak conversational prompts or command explicit Windows actions (e.g., *"Open Notepad"*, *"Type Hello World in file name"*, *"Close Notepad"*).
 * RelayAI will acknowledge the task, execute background steps across the OS/UIA workers, and announce task completion when done.
 
-```
+> ### 🚧 Work In Progress
+> This project is currently under active development and is not yet complete. 
+> We would love your help! Feel free to open issues, submit pull requests, or suggest new features to help us build this.
 
-```
