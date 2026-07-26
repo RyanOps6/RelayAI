@@ -13,7 +13,7 @@ RelayAI follows a decoupled, agentic architecture separating voice gateway manag
 
 ```
 
-```
+
               ┌────────────────────────┐
               │    User Voice Input    │
               └───────────┬────────────┘
@@ -46,8 +46,6 @@ RelayAI follows a decoupled, agentic architecture separating voice gateway manag
 ```
 
 ```
-
----
 
 ## ✨ Core Features
 
